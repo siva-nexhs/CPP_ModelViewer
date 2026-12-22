@@ -1,10 +1,16 @@
-﻿// Copyright Epic Games, Inc. All Rights Reserved.
+﻿    // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "ModelManager.h"
 #include "ProductDataAsset.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Components/StaticMeshComponent.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/TextBlock.h"
+#include "Components/Slider.h"
 #include "Components/WidgetComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -26,63 +32,160 @@ AModelManager::AModelManager()
     MainMeshComponent->SetupAttachment(RootComponent);
     MainMeshComponent->SetVisibility(false);
     MainMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    MainMeshComponent->SetCastShadow(false);
+    MainMeshComponent->bCastDynamicShadow = false;
 
     ModuleMeshComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ModuleMesh"));
     ModuleMeshComponent->SetupAttachment(RootComponent);
     ModuleMeshComponent->SetVisibility(false);
     ModuleMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ModuleMeshComponent->SetCastShadow(false);
+    ModuleMeshComponent->bCastDynamicShadow = false;
 
-    // Exploded Key Light
+    // ── Background Sphere (White Studio) ──
+    BackgroundSphereComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BackgroundSphere"));
+    BackgroundSphereComponent->SetupAttachment(RootComponent);
+    BackgroundSphereComponent->SetMobility(EComponentMobility::Movable);
+    BackgroundSphereComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    BackgroundSphereComponent->SetCastShadow(false);
+    BackgroundSphereComponent->bCastDynamicShadow = false;
+    BackgroundSphereComponent->SetUsingAbsoluteRotation(true);
+    BackgroundSphereComponent->SetUsingAbsoluteLocation(true);
+    BackgroundSphereComponent->bHiddenInSceneCapture = true;
+
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    if (SphereMesh.Succeeded())
+    {
+        BackgroundSphereComponent->SetStaticMesh(SphereMesh.Object);
+    }
+    BackgroundSphereComponent->SetRelativeScale3D(FVector(-2000.0f, 2000.0f, 2000.0f));
+
+    // Studio Key Light
     ExplodedKeyLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("ExplodedKeyLight"));
     ExplodedKeyLight->SetupAttachment(RootComponent);
     ExplodedKeyLight->SetMobility(EComponentMobility::Movable);
     ExplodedKeyLight->SetUsingAbsoluteRotation(true);
     ExplodedKeyLight->SetRelativeRotation(FRotator(-50.0f, -35.0f, 0.0f));
-    ExplodedKeyLight->SetIntensity(ExplodedKeyIntensity);
+    ExplodedKeyLight->SetIntensity(NormalKeyIntensity);
     ExplodedKeyLight->SetCastShadows(false);
-    ExplodedKeyLight->SetVisibility(false);
+    ExplodedKeyLight->SetVisibility(true);
 
-    // Exploded Fill Light
+    // Studio Fill Light
     ExplodedFillLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("ExplodedFillLight"));
     ExplodedFillLight->SetupAttachment(RootComponent);
     ExplodedFillLight->SetMobility(EComponentMobility::Movable);
     ExplodedFillLight->SetUsingAbsoluteRotation(true);
     ExplodedFillLight->SetRelativeRotation(FRotator(-25.0f, 145.0f, 0.0f));
-    ExplodedFillLight->SetIntensity(ExplodedFillIntensity);
+    ExplodedFillLight->SetIntensity(NormalFillIntensity);
     ExplodedFillLight->SetCastShadows(false);
-    ExplodedFillLight->SetVisibility(false);
+    ExplodedFillLight->SetVisibility(true);
 
-    // Exploded Sky Light
+    // Studio Sky Light
     ExplodedSkyLight = CreateDefaultSubobject<USkyLightComponent>(TEXT("ExplodedSkyLight"));
     ExplodedSkyLight->SetupAttachment(RootComponent);
     ExplodedSkyLight->SetMobility(EComponentMobility::Movable);
     ExplodedSkyLight->SourceType = ESkyLightSourceType::SLS_CapturedScene;
-    ExplodedSkyLight->Intensity = ExplodedSkyIntensity;
+    ExplodedSkyLight->Intensity = NormalSkyIntensity;
     ExplodedSkyLight->bLowerHemisphereIsBlack = false;
-    ExplodedSkyLight->SetVisibility(false);
+    ExplodedSkyLight->bRealTimeCapture = false;
+    ExplodedSkyLight->SetVisibility(true);
 
-    // Exploded Post Process
+    // Studio Post Process
     ExplodedPostProcess = CreateDefaultSubobject<UPostProcessComponent>(TEXT("ExplodedPostProcess"));
     ExplodedPostProcess->SetupAttachment(RootComponent);
     ExplodedPostProcess->bUnbound = true;
-    ExplodedPostProcess->bEnabled = false;
+    ExplodedPostProcess->bEnabled = true;
 
     ExplodedPostProcess->Settings.bOverride_BloomIntensity = true;
     ExplodedPostProcess->Settings.BloomIntensity = 0.0f;
 
+    ExplodedPostProcess->Settings.bOverride_MotionBlurAmount = true;
+    ExplodedPostProcess->Settings.MotionBlurAmount = 0.0f;
+
+    ExplodedPostProcess->Settings.bOverride_VignetteIntensity = true;
+    ExplodedPostProcess->Settings.VignetteIntensity = 0.0f;
+
+    ExplodedPostProcess->Settings.bOverride_AutoExposureMethod = true;
+    ExplodedPostProcess->Settings.AutoExposureMethod = AEM_Manual;
+
     ExplodedPostProcess->Settings.bOverride_AutoExposureMinBrightness = true;
     ExplodedPostProcess->Settings.AutoExposureMinBrightness = 1.0f;
+
     ExplodedPostProcess->Settings.bOverride_AutoExposureMaxBrightness = true;
     ExplodedPostProcess->Settings.AutoExposureMaxBrightness = 1.0f;
 
+    ExplodedPostProcess->Settings.bOverride_AutoExposureSpeedUp = true;
+    ExplodedPostProcess->Settings.AutoExposureSpeedUp = 0.0f;
+
+    ExplodedPostProcess->Settings.bOverride_AutoExposureSpeedDown = true;
+    ExplodedPostProcess->Settings.AutoExposureSpeedDown = 0.0f;
+
     ExplodedPostProcess->Settings.bOverride_AutoExposureBias = true;
-    ExplodedPostProcess->Settings.AutoExposureBias = ExplodedExposureCompensation;
+    ExplodedPostProcess->Settings.AutoExposureBias = NormalExposureCompensation;
 }
 
 void AModelManager::BeginPlay()
 {
     Super::BeginPlay();
+
+    InitializeBackgroundSphere();
+    ApplyGhostingFreeRendering();
+    UpdateStudioLightingForMode(false);
+
+    GetWorld()->GetTimerManager().SetTimerForNextTick([this]()
+        {
+            if (ExplodedSkyLight)
+            {
+                ExplodedSkyLight->RecaptureSky();
+            }
+        });
+
     OpenMainMenu();
+}
+
+void AModelManager::InitializeBackgroundSphere()
+{
+    if (!BackgroundSphereComponent) return;
+
+    BackgroundSphereComponent->SetRelativeScale3D(FVector(-BackgroundSphereScale, BackgroundSphereScale, BackgroundSphereScale));
+    BackgroundSphereComponent->SetVisibility(true);
+
+    UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, *BackgroundMaterialPath);
+    if (!BaseMat)
+    {
+        FString PathOnly = BackgroundMaterialPath;
+        int32 DotIdx;
+        if (PathOnly.FindChar(TEXT('.'), DotIdx))
+        {
+            PathOnly = PathOnly.Left(DotIdx);
+        }
+        BaseMat = LoadObject<UMaterialInterface>(nullptr, *PathOnly);
+    }
+
+    if (BaseMat)
+    {
+        BackgroundMID = UMaterialInstanceDynamic::Create(BaseMat, this);
+        if (BackgroundMID)
+        {
+            BackgroundMID->SetVectorParameterValue(TEXT("BackgroundColor"), StudioBackgroundColor);
+            BackgroundMID->SetScalarParameterValue(TEXT("EmissiveStrength"), BackgroundEmissiveStrength);
+            BackgroundSphereComponent->SetMaterial(0, BackgroundMID);
+        }
+    }
+    else
+    {
+        UE_LOG(LogTemp, Warning, TEXT("ModelManager: Background material not found at '%s'. Create an Unlit material named 'M_StudioBackground' in /Game/Materials/ with parameters 'BackgroundColor' and 'EmissiveStrength'."), *BackgroundMaterialPath);
+    }
+}
+
+void AModelManager::SetBackgroundColor(FLinearColor NewColor)
+{
+    StudioBackgroundColor = NewColor;
+    if (BackgroundMID)
+    {
+        BackgroundMID->SetVectorParameterValue(TEXT("BackgroundColor"), StudioBackgroundColor);
+        BackgroundMID->SetScalarParameterValue(TEXT("EmissiveStrength"), BackgroundEmissiveStrength);
+    }
 }
 
 void AModelManager::Tick(float DeltaTime)
@@ -90,7 +193,6 @@ void AModelManager::Tick(float DeltaTime)
     Super::Tick(DeltaTime);
 
     bool bAnyMeshVisible = MainMeshComponent->IsVisible() || ModuleMeshComponent->IsVisible() || bIsExploded;
-
     if (!bIsIsolated && bAutoRotate && bAnyMeshVisible && (GetWorld()->GetTimeSeconds() - LastInteractionTime > IdleDelay))
     {
         AddActorLocalRotation(FRotator(0.0f, AutoRotateSpeed * DeltaTime, 0.0f));
@@ -110,12 +212,8 @@ void AModelManager::OpenMainMenu()
     {
         MainUIWidget->RemoveFromParent();
         MainUIWidget = nullptr;
-    }
-
-    if (ExplodedViewUIWidget)
-    {
-        ExplodedViewUIWidget->RemoveFromParent();
-        ExplodedViewUIWidget = nullptr;
+        ModelNameTextBlock = nullptr;
+        ExplodeSliderWidget = nullptr;
     }
 
     if (MainMenuWidgetClass && !MainMenuWidget)
@@ -150,15 +248,24 @@ void AModelManager::LoadProductAsync(UProductDataAsset* ProductToLoad)
         if (MainUIWidget)
         {
             MainUIWidget->AddToViewport(10);
+            MainUIWidget->SetVisibility(ESlateVisibility::Visible);
 
             if (!ModelNameTextBlock)
             {
                 ModelNameTextBlock = Cast<UTextBlock>(MainUIWidget->GetWidgetFromName(TEXT("ModelNameText")));
             }
+            if (!ExplodeSliderWidget)
+            {
+                ExplodeSliderWidget = Cast<USlider>(MainUIWidget->GetWidgetFromName(TEXT("ExplodeSlider")));
+            }
 
             if (ModelNameTextBlock)
             {
                 ModelNameTextBlock->SetText(FText::FromString(CurrentProduct->ProductName));
+            }
+            if (ExplodeSliderWidget)
+            {
+                ExplodeSliderWidget->SetValue(0.0f);
             }
         }
     }
@@ -175,7 +282,18 @@ void AModelManager::LoadProductAsync(UProductDataAsset* ProductToLoad)
     MainMeshComponent->SetVisibility(false);
     ModuleMeshComponent->SetVisibility(false);
     ClearExplodedView();
-    SetExplodedLightingEnabled(false);
+
+    bIsExploded = false;
+    bIsIsolated = false;
+    bIsSliderDragging = false;
+    CurrentModuleIndex = -1;
+    CurrentIsolatedIndex = -1;
+    CurrentExplodeAlpha = 0.0f;
+    TargetExplodeAlpha = 0.0f;
+
+    InitializeBackgroundSphere();
+    ApplyGhostingFreeRendering();
+    UpdateStudioLightingForMode(false);
 
     TArray<FSoftObjectPath> AssetsToLoad;
     AssetsToLoad.Add(CurrentProduct->MainMesh.ToSoftObjectPath());
@@ -210,7 +328,6 @@ void AModelManager::OnProductLoaded()
     }
 
     GetWorld()->GetTimerManager().SetTimerForNextTick(this, &AModelManager::FrameCameraOnLoadedMesh);
-
     OnProductLoadedEvent.Broadcast();
 }
 
@@ -242,7 +359,22 @@ void AModelManager::FrameCameraOnLoadedMesh()
         MainMeshComponent->UpdateBounds();
     }
 
-    UpdateMeshVisibility();
+    BaseMeshLocation = MainMeshComponent->GetRelativeLocation();
+    BaseMeshScale = MainMeshComponent->GetRelativeScale3D();
+
+    SpawnExplodedPartComponents();
+    ApplyExplosionToParts(0.0f);
+
+    MainMeshComponent->SetVisibility(true);
+    ModuleMeshComponent->SetVisibility(false);
+    UpdateCenterText(CurrentProduct->ProductName);
+
+    UpdateStudioLightingForMode(false);
+
+    if (ExplodedSkyLight)
+    {
+        ExplodedSkyLight->RecaptureSky();
+    }
 
     if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
     {
@@ -273,20 +405,15 @@ void AModelManager::UnloadCurrentProduct()
     ModuleMeshComponent->SetVisibility(false);
 
     ClearExplodedView();
-    SetExplodedLightingEnabled(false);
-
-    if (ExplodedViewUIWidget)
-    {
-        ExplodedViewUIWidget->RemoveFromParent();
-        ExplodedViewUIWidget = nullptr;
-    }
-
-    ExplodedNameTextBlock = nullptr;
 
     CurrentProduct = nullptr;
     CurrentModuleIndex = -1;
+    CurrentIsolatedIndex = -1;
     bIsExploded = false;
     bIsIsolated = false;
+    bIsSliderDragging = false;
+    CurrentExplodeAlpha = 0.0f;
+    TargetExplodeAlpha = 0.0f;
 }
 
 void AModelManager::UpdateMeshVisibility()
@@ -299,7 +426,7 @@ void AModelManager::UpdateMeshVisibility()
     {
         MainMeshComponent->SetVisibility(true);
         ModuleMeshComponent->SetVisibility(false);
-        UpdateCenterText(CurrentProduct->ProductName + " - Full Assembly");
+        UpdateCenterText(CurrentProduct->ProductName);
     }
     else
     {
@@ -310,14 +437,13 @@ void AModelManager::UpdateMeshVisibility()
         if (ModuleMesh)
         {
             ModuleMeshComponent->SetStaticMesh(ModuleMesh);
-            ModuleMeshComponent->SetRelativeScale3D(MainMeshComponent->GetRelativeScale3D());
-            ModuleMeshComponent->SetRelativeLocation(MainMeshComponent->GetRelativeLocation());
+            ModuleMeshComponent->SetRelativeScale3D(BaseMeshScale);
+            ModuleMeshComponent->SetRelativeLocation(BaseMeshLocation);
 
             ModuleMeshComponent->UpdateComponentToWorld();
             ModuleMeshComponent->UpdateBounds();
 
-            FString ModuleName = GetModuleDisplayName(CurrentModuleIndex);
-            UpdateCenterText(ModuleName);
+            UpdateCenterText(GetModuleDisplayName(CurrentModuleIndex));
         }
     }
 }
@@ -328,29 +454,33 @@ void AModelManager::UpdateCenterText(const FString& NewText)
     {
         ModelNameTextBlock->SetText(FText::FromString(NewText));
     }
-    UpdateExplodedText(NewText);
-}
-
-void AModelManager::UpdateExplodedText(const FString& NewText)
-{
-    if (ExplodedNameTextBlock)
-    {
-        ExplodedNameTextBlock->SetText(FText::FromString(NewText));
-    }
 }
 
 void AModelManager::ResetView()
 {
+    SetActorRotation(FRotator::ZeroRotator);
+
+    if (bIsIsolated && ExplodedMeshes.IsValidIndex(CurrentIsolatedIndex))
+    {
+        UStaticMeshComponent* SelectedPart = ExplodedMeshes[CurrentIsolatedIndex];
+        if (SelectedPart)
+        {
+            SelectedPart->SetRelativeScale3D(BaseMeshScale);
+            SelectedPart->SetRelativeLocation(BaseMeshLocation);
+            SelectedPart->UpdateComponentToWorld();
+            SelectedPart->UpdateBounds();
+
+            if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            {
+                CameraPawn->FrameModel(SelectedPart, true);
+            }
+        }
+        return;
+    }
+
     if (bIsExploded)
     {
-        if (bIsIsolated)
-        {
-            ExitIsolation();
-        }
-        else
-        {
-            ExitExplodedView();
-        }
+        FrameExplodedStack();
         return;
     }
 
@@ -399,174 +529,63 @@ FString AModelManager::GetModuleDisplayName(int32 ModuleIndex) const
 
 void AModelManager::SelectModuleByIndex(int32 Index)
 {
-    if (!CurrentProduct || bIsExploded) return;
+    if (!CurrentProduct) return;
 
     if (Index == 0)
     {
-        CurrentModuleIndex = -1;
-    }
-    else
-    {
-        CurrentModuleIndex = Index - 1;
+        ReturnToNormalView();
+        return;
     }
 
-    UpdateMeshVisibility();
+    int32 PartIndex = Index - 1;
+
+    if (!bIsExploded)
+    {
+        SetExplodeAmount(1.0f);
+        if (ExplodeSliderWidget)
+        {
+            ExplodeSliderWidget->SetValue(1.0f);
+        }
+        EndExplodeSliderDrag();
+    }
+
+    IsolatePart(PartIndex);
 }
 
 FVector AModelManager::GetExplodedOffsetForIndex(int32 Index) const
 {
     if (CurrentProduct && CurrentProduct->ExplodedOffsets.IsValidIndex(Index))
     {
-        return CurrentProduct->ExplodedOffsets[Index];
+        FVector Custom = CurrentProduct->ExplodedOffsets[Index];
+        if (!Custom.IsNearlyZero(1.0f))
+        {
+            return Custom;
+        }
     }
     return FVector(0.0f, 0.0f, (Index + 1) * ExplodeSpacing);
 }
 
-// ── DEDICATED EXPLODED VIEW LIGHTING ──
-
-void AModelManager::SetExplodedLightingEnabled(bool bEnable)
+void AModelManager::SpawnExplodedPartComponents()
 {
-    if (!bUseSeparateExplodedLighting) return;
-
-    if (ExplodedKeyLight)
-    {
-        ExplodedKeyLight->SetIntensity(ExplodedKeyIntensity);
-        ExplodedKeyLight->SetVisibility(bEnable);
-    }
-    if (ExplodedFillLight)
-    {
-        ExplodedFillLight->SetIntensity(ExplodedFillIntensity);
-        ExplodedFillLight->SetVisibility(bEnable);
-    }
-    if (ExplodedSkyLight)
-    {
-        ExplodedSkyLight->Intensity = ExplodedSkyIntensity;
-        ExplodedSkyLight->SetVisibility(bEnable);
-        if (bEnable)
-        {
-            ExplodedSkyLight->RecaptureSky();
-        }
-    }
-    if (ExplodedPostProcess)
-    {
-        ExplodedPostProcess->bEnabled = bEnable;
-        ExplodedPostProcess->Settings.AutoExposureBias = ExplodedExposureCompensation;
-        ExplodedPostProcess->SetVisibility(bEnable);
-    }
-
-    if (bEnable)
-    {
-        SuppressedNormalLights.Empty();
-
-        TArray<AActor*> FoundLights;
-        UGameplayStatics::GetAllActorsOfClass(GetWorld(), ALight::StaticClass(), FoundLights);
-
-        for (AActor* Actor : FoundLights)
-        {
-            if (!Actor) continue;
-            if (Actor == this || Actor->GetOwner() == this) continue;
-
-            if (ALight* LightActor = Cast<ALight>(Actor))
-            {
-                if (ULightComponent* Comp = LightActor->GetLightComponent())
-                {
-                    if (Comp->IsVisible())
-                    {
-                        Comp->SetVisibility(false);
-                        SuppressedNormalLights.Add(LightActor);
-                    }
-                }
-            }
-        }
-    }
-    else
-    {
-        for (ALight* LightActor : SuppressedNormalLights)
-        {
-            if (LightActor)
-            {
-                if (ULightComponent* Comp = LightActor->GetLightComponent())
-                {
-                    Comp->SetVisibility(true);
-                }
-            }
-        }
-        SuppressedNormalLights.Empty();
-    }
-}
-
-// ── EXPLODED VIEW FLOW ──
-
-void AModelManager::ToggleExplodedView()
-{
-    if (!CurrentProduct || !MainMeshComponent->GetStaticMesh()) return;
-
-    if (bIsExploded)
-    {
-        ExitExplodedView();
-        return;
-    }
-
-    MainMeshComponent->SetVisibility(false);
-    ModuleMeshComponent->SetVisibility(false);
-
-    MainMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    ModuleMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    MainMeshComponent->RecreatePhysicsState();
-    ModuleMeshComponent->RecreatePhysicsState();
-
-    bIsExploded = true;
-    bIsIsolated = false;
-
-    SetExplodedLightingEnabled(true);
-
-    if (MainUIWidget) MainUIWidget->SetVisibility(ESlateVisibility::Collapsed);
-
-    if (ExplodedViewUIClass && !ExplodedViewUIWidget)
-    {
-        ExplodedViewUIWidget = CreateWidget<UUserWidget>(GetWorld(), ExplodedViewUIClass);
-        if (ExplodedViewUIWidget)
-        {
-            ExplodedViewUIWidget->AddToViewport(10);
-
-            // Cache the text block inside WBP_ExplodedViewUI
-            ExplodedNameTextBlock = Cast<UTextBlock>(ExplodedViewUIWidget->GetWidgetFromName(TEXT("ExplodedNameText")));
-            if (!ExplodedNameTextBlock)
-            {
-                ExplodedNameTextBlock = Cast<UTextBlock>(ExplodedViewUIWidget->GetWidgetFromName(TEXT("ModelNameText")));
-            }
-            if (!ExplodedNameTextBlock)
-            {
-                ExplodedNameTextBlock = Cast<UTextBlock>(ExplodedViewUIWidget->GetWidgetFromName(TEXT("PartNameText")));
-            }
-        }
-    }
-
-    FVector BaseLocation = MainMeshComponent->GetRelativeLocation();
-    FVector BaseScale = MainMeshComponent->GetRelativeScale3D();
+    ClearExplodedView();
+    if (!CurrentProduct) return;
 
     for (int32 i = 0; i < CurrentProduct->ModularMeshes.Num(); i++)
     {
-        UStaticMesh* Mesh = Cast<UStaticMesh>(CurrentProduct->ModularMeshes[i].Get());
+        UStaticMesh* Mesh = CurrentProduct->ModularMeshes[i].LoadSynchronous();
         if (!Mesh) continue;
 
         UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(this);
         Part->RegisterComponent();
         Part->AttachToComponent(RootSceneComponent, FAttachmentTransformRules::KeepRelativeTransform);
         Part->SetStaticMesh(Mesh);
-        Part->SetRelativeScale3D(BaseScale);
-
-        FVector Offset = GetExplodedOffsetForIndex(i);
-        Part->SetRelativeLocation(BaseLocation + Offset);
-        Part->SetVisibility(true);
-
+        Part->SetRelativeScale3D(BaseMeshScale);
+        Part->SetRelativeLocation(BaseMeshLocation);
+        Part->SetVisibility(false);
+        Part->SetCastShadow(false);
+        Part->bCastDynamicShadow = false;
+        Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Part->UpdateComponentToWorld();
-
-        Part->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-        Part->SetCollisionResponseToAllChannels(ECR_Ignore);
-        Part->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
-        Part->RecreatePhysicsState();
-
         Part->UpdateBounds();
 
         ExplodedMeshes.Add(Part);
@@ -581,9 +600,9 @@ void AModelManager::ToggleExplodedView()
             Label->SetDrawSize(FVector2D(400.f, 100.f));
             Label->SetRelativeLocation(FVector(0.f, 150.f, 0.f));
             Label->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Label->SetVisibility(false);
 
             FString ModuleName = GetModuleDisplayName(i);
-
             GetWorld()->GetTimerManager().SetTimerForNextTick([Label, ModuleName]() {
                 if (UUserWidget* LabelUI = Label->GetUserWidgetObject()) {
                     if (UTextBlock* Text = Cast<UTextBlock>(LabelUI->GetWidgetFromName(TEXT("PartText")))) {
@@ -594,57 +613,245 @@ void AModelManager::ToggleExplodedView()
             ExplodedLabels.Add(Label);
         }
     }
+}
 
-    UpdateCenterText(CurrentProduct->ProductName + " - Exploded View");
+void AModelManager::ApplyExplosionToParts(float Alpha)
+{
+    if (!CurrentProduct) return;
 
-    if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+    const bool bShowParts = Alpha > 0.001f;
+
+    if (!bIsIsolated)
     {
-        FBox TotalBox(ForceInit);
-        for (UStaticMeshComponent* Mesh : ExplodedMeshes)
+        MainMeshComponent->SetVisibility(!bShowParts);
+        MainMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    }
+
+    for (int32 i = 0; i < ExplodedMeshes.Num(); i++)
+    {
+        UStaticMeshComponent* Part = ExplodedMeshes[i];
+        if (!Part) continue;
+
+        FVector Offset = GetExplodedOffsetForIndex(i) * Alpha;
+        Part->SetRelativeLocation(BaseMeshLocation + Offset, false, nullptr, ETeleportType::None);
+        Part->SetVisibility(bShowParts && !bIsIsolated);
+
+        if (bShowParts && !bIsIsolated)
         {
+            Part->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+            Part->SetCollisionResponseToAllChannels(ECR_Ignore);
+            Part->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+            Part->RecreatePhysicsState();
+        }
+        else
+        {
+            Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        }
+    }
+
+    for (int32 i = 0; i < ExplodedLabels.Num(); i++)
+    {
+        if (ExplodedLabels[i])
+        {
+            ExplodedLabels[i]->SetVisibility(bShowParts && bShowExplodedLabels && !bIsIsolated);
+        }
+    }
+}
+
+void AModelManager::BeginExplodeSliderDrag()
+{
+    bIsSliderDragging = true;
+    NotifyUserInteraction();
+}
+
+void AModelManager::EndExplodeSliderDrag()
+{
+    bIsSliderDragging = false;
+    NotifyUserInteraction();
+
+    for (UStaticMeshComponent* Part : ExplodedMeshes)
+    {
+        if (Part)
+        {
+            Part->UpdateComponentToWorld();
+            Part->UpdateBounds();
+        }
+    }
+
+    if (bIsExploded && !bIsIsolated)
+    {
+        FrameExplodedStack();
+    }
+}
+
+void AModelManager::SetExplodeAmount(float NewAlpha)
+{
+    if (!CurrentProduct) return;
+
+    if (ExplodedMeshes.Num() == 0)
+    {
+        SpawnExplodedPartComponents();
+    }
+
+    TargetExplodeAlpha = FMath::Clamp(NewAlpha, 0.0f, 1.0f);
+    CurrentExplodeAlpha = TargetExplodeAlpha;
+
+    if (bIsIsolated)
+    {
+        bIsIsolated = false;
+        CurrentIsolatedIndex = -1;
+    }
+
+    bool bWantExplodedState = TargetExplodeAlpha > 0.001f;
+    bool bStateChanged = (bWantExplodedState != bIsExploded);
+    bIsExploded = bWantExplodedState;
+
+    if (MainUIWidget)
+    {
+        MainUIWidget->SetVisibility(ESlateVisibility::Visible);
+    }
+
+    if (bStateChanged)
+    {
+        UpdateStudioLightingForMode(bIsExploded);
+    }
+
+    if (bIsExploded)
+    {
+        UpdateCenterText(CurrentProduct->ProductName + " - Exploded View");
+    }
+    else
+    {
+        UpdateCenterText(CurrentProduct->ProductName);
+    }
+
+    ApplyExplosionToParts(CurrentExplodeAlpha);
+
+    if (TargetExplodeAlpha >= 0.99f && !bIsIsolated && !bIsSliderDragging)
+    {
+        FrameExplodedStack();
+    }
+}
+
+void AModelManager::FrameExplodedStack()
+{
+    if (!bIsExploded || ExplodedMeshes.Num() == 0) return;
+
+    FBox TotalBox(ForceInit);
+    for (UStaticMeshComponent* Mesh : ExplodedMeshes)
+    {
+        if (Mesh && Mesh->IsVisible())
+        {
+            Mesh->UpdateComponentToWorld();
+            Mesh->UpdateBounds();
             TotalBox += Mesh->Bounds.GetBox();
         }
-        if (TotalBox.IsValid)
+    }
+
+    if (TotalBox.IsValid)
+    {
+        FBoxSphereBounds TotalBounds(TotalBox);
+        TotalBounds.SphereRadius *= 1.15f;
+
+        if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
         {
-            CameraPawn->FrameBounds(FBoxSphereBounds(TotalBox), true);
+            CameraPawn->FrameBounds(TotalBounds, true);
         }
+    }
+}
+
+void AModelManager::ToggleExplodedView()
+{
+    if (!CurrentProduct || !MainMeshComponent->GetStaticMesh()) return;
+
+    if (bIsExploded)
+    {
+        ReturnToNormalView();
+    }
+    else
+    {
+        SetExplodeAmount(1.0f);
+        if (ExplodeSliderWidget) ExplodeSliderWidget->SetValue(1.0f);
+        EndExplodeSliderDrag();
     }
 }
 
 void AModelManager::ExitExplodedView()
 {
-    if (!bIsExploded) return;
+    if (bIsIsolated)
+    {
+        ExitIsolation();
+        return;
+    }
+    ReturnToNormalView();
+}
 
+void AModelManager::ReturnToNormalView()
+{
+    if (!CurrentProduct) return;
+
+    bIsIsolated = false;
+    bIsExploded = false;
+    bIsSliderDragging = false;
+    CurrentIsolatedIndex = -1;
+    TargetExplodeAlpha = 0.0f;
+    CurrentExplodeAlpha = 0.0f;
+
+    SetActorRotation(FRotator::ZeroRotator);
+
+    for (UStaticMeshComponent* Part : ExplodedMeshes)
+    {
+        if (Part)
+        {
+            Part->SetVisibility(false);
+            Part->SetRelativeLocation(BaseMeshLocation, false, nullptr, ETeleportType::None);
+            Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Part->RecreatePhysicsState();
+        }
+    }
+    for (UWidgetComponent* Label : ExplodedLabels)
+    {
+        if (Label) Label->SetVisibility(false);
+    }
+
+    MainMeshComponent->SetVisibility(true);
+    MainMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ModuleMeshComponent->SetVisibility(false);
+    ModuleMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+    if (MainUIWidget)
+    {
+        MainUIWidget->SetVisibility(ESlateVisibility::Visible);
+    }
+    if (ExplodeSliderWidget)
+    {
+        ExplodeSliderWidget->SetValue(0.0f);
+    }
+
+    UpdateCenterText(CurrentProduct->ProductName);
+    UpdateStudioLightingForMode(false);
+
+    if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+    {
+        CameraPawn->FrameModel(MainMeshComponent, true);
+    }
+}
+
+void AModelManager::HandleBackButton()
+{
     if (bIsIsolated)
     {
         ExitIsolation();
         return;
     }
 
-    ClearExplodedView();
-    bIsExploded = false;
-    bIsIsolated = false;
-
-    SetExplodedLightingEnabled(false);
-
-    if (ExplodedViewUIWidget)
+    if (bIsExploded)
     {
-        ExplodedViewUIWidget->RemoveFromParent();
-        ExplodedViewUIWidget = nullptr;
-        ExplodedNameTextBlock = nullptr;
+        ReturnToNormalView();
+        return;
     }
 
-    if (MainUIWidget) MainUIWidget->SetVisibility(ESlateVisibility::Visible);
-
-    UpdateMeshVisibility();
-
-    if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
-    {
-        if (MainMeshComponent->IsVisible())
-            CameraPawn->FrameModel(MainMeshComponent, true);
-        else if (ModuleMeshComponent->IsVisible())
-            CameraPawn->FrameModel(ModuleMeshComponent, true);
-    }
+    return;
 }
 
 void AModelManager::ClearExplodedView()
@@ -663,15 +870,32 @@ void AModelManager::ClearExplodedView()
 
 void AModelManager::IsolatePart(int32 Index)
 {
-    if (!bIsExploded || Index < 0 || Index >= ExplodedMeshes.Num()) return;
+    if (ExplodedMeshes.Num() == 0)
+    {
+        SpawnExplodedPartComponents();
+    }
 
+    if (Index < 0 || Index >= ExplodedMeshes.Num()) return;
+
+    bIsExploded = true;
     bIsIsolated = true;
+    CurrentIsolatedIndex = Index;
+    TargetExplodeAlpha = 1.0f;
+    CurrentExplodeAlpha = 1.0f;
+
+    if (MainUIWidget)
+    {
+        MainUIWidget->SetVisibility(ESlateVisibility::Visible);
+    }
 
     for (UStaticMeshComponent* Mesh : ExplodedMeshes)
     {
-        Mesh->SetVisibility(false);
-        Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Mesh->RecreatePhysicsState();
+        if (Mesh)
+        {
+            Mesh->SetVisibility(false);
+            Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Mesh->RecreatePhysicsState();
+        }
     }
     for (UWidgetComponent* Label : ExplodedLabels)
     {
@@ -680,16 +904,17 @@ void AModelManager::IsolatePart(int32 Index)
 
     UStaticMeshComponent* SelectedPart = ExplodedMeshes[Index];
     SelectedPart->SetVisibility(true);
+    SelectedPart->SetRelativeScale3D(BaseMeshScale);
+    SelectedPart->SetRelativeLocation(BaseMeshLocation);
     SelectedPart->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     SelectedPart->RecreatePhysicsState();
-
-    SelectedPart->SetRelativeLocation(MainMeshComponent->GetRelativeLocation());
     SelectedPart->UpdateComponentToWorld();
     SelectedPart->UpdateBounds();
 
-    // Get the exact module name and display it in Isolation Mode
     FString ModuleName = GetModuleDisplayName(Index);
     UpdateCenterText(ModuleName + " (Isolated)");
+
+    UpdateStudioLightingForMode(true);
 
     if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
     {
@@ -702,44 +927,123 @@ void AModelManager::ExitIsolation()
     if (!bIsIsolated) return;
 
     bIsIsolated = false;
+    CurrentIsolatedIndex = -1;
 
-    FVector BaseLocation = MainMeshComponent->GetRelativeLocation();
-
-    for (int32 i = 0; i < ExplodedMeshes.Num(); i++)
-    {
-        UStaticMeshComponent* Mesh = ExplodedMeshes[i];
-        Mesh->SetVisibility(true);
-
-        FVector Offset = GetExplodedOffsetForIndex(i);
-        Mesh->SetRelativeLocation(BaseLocation + Offset);
-
-        Mesh->UpdateComponentToWorld();
-
-        Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-        Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
-        Mesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
-        Mesh->RecreatePhysicsState();
-
-        Mesh->UpdateBounds();
-    }
-
-    for (UWidgetComponent* Label : ExplodedLabels)
-    {
-        Label->SetVisibility(bShowExplodedLabels);
-    }
-
+    ApplyExplosionToParts(CurrentExplodeAlpha);
     UpdateCenterText(CurrentProduct->ProductName + " - Exploded View");
+    UpdateStudioLightingForMode(true);
+    FrameExplodedStack();
+}
 
-    if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+void AModelManager::UpdateStudioLightingForMode(bool bExplodedMode)
+{
+    if (!bUseSeparateExplodedLighting) return;
+
+    float KeyInt = bExplodedMode ? NormalKeyIntensity * ExplodedLightingScale : NormalKeyIntensity;
+    float FillInt = bExplodedMode ? NormalFillIntensity * ExplodedLightingScale : NormalFillIntensity;
+    float SkyInt = bExplodedMode ? NormalSkyIntensity * ExplodedLightingScale : NormalSkyIntensity;
+    float ExpBias = bExplodedMode ? ExplodedExposureCompensation : NormalExposureCompensation;
+
+    if (ExplodedKeyLight)
     {
-        FBox TotalBox(ForceInit);
-        for (UStaticMeshComponent* Mesh : ExplodedMeshes)
+        ExplodedKeyLight->SetIntensity(KeyInt);
+        ExplodedKeyLight->SetVisibility(true);
+    }
+    if (ExplodedFillLight)
+    {
+        ExplodedFillLight->SetIntensity(FillInt);
+        ExplodedFillLight->SetVisibility(true);
+    }
+    if (ExplodedSkyLight)
+    {
+        ExplodedSkyLight->Intensity = SkyInt;
+        ExplodedSkyLight->SetVisibility(true);
+    }
+    if (ExplodedPostProcess)
+    {
+        ExplodedPostProcess->bEnabled = true;
+        ExplodedPostProcess->Settings.AutoExposureMethod = AEM_Histogram;
+        ExplodedPostProcess->Settings.AutoExposureMinBrightness = 1.0f;
+        ExplodedPostProcess->Settings.AutoExposureMaxBrightness = 1.0f;
+        ExplodedPostProcess->Settings.AutoExposureSpeedUp = 0.0f;
+        ExplodedPostProcess->Settings.AutoExposureSpeedDown = 0.0f;
+        ExplodedPostProcess->Settings.AutoExposureBias = ExpBias;
+        ExplodedPostProcess->Settings.BloomIntensity = 0.0f;
+        ExplodedPostProcess->Settings.MotionBlurAmount = 0.0f;
+        ExplodedPostProcess->SetVisibility(true);
+    }
+
+    if (bSuppressNormalLevelLights)
+    {
+        if (SuppressedNormalLights.Num() == 0)
         {
-            TotalBox += Mesh->Bounds.GetBox();
+            TArray<AActor*> FoundLights;
+            UGameplayStatics::GetAllActorsOfClass(GetWorld(), ALight::StaticClass(), FoundLights);
+
+            for (AActor* Actor : FoundLights)
+            {
+                if (!Actor) continue;
+                if (Actor == this || Actor->GetOwner() == this) continue;
+
+                if (ALight* LightActor = Cast<ALight>(Actor))
+                {
+                    if (ULightComponent* Comp = LightActor->GetLightComponent())
+                    {
+                        if (Comp->IsVisible())
+                        {
+                            Comp->SetVisibility(false);
+                            SuppressedNormalLights.Add(LightActor);
+                        }
+                    }
+                }
+            }
         }
-        if (TotalBox.IsValid)
-        {
-            CameraPawn->FrameBounds(FBoxSphereBounds(TotalBox), true);
-        }
+    }
+}
+
+// ── GHOSTING-FREE + FLICKER-FREE + OVEREXPOSURE-FREE MOBILE RENDERING ──
+void AModelManager::ApplyGhostingFreeRendering()
+{
+    if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+    {
+        // 1. DISABLE AUTO EXPOSURE / EYE ADAPTATION (fixes strobing/flashing on Android)
+        PC->ConsoleCommand(TEXT("r.DefaultFeature.AutoExposure 0"), true);
+        PC->ConsoleCommand(TEXT("r.Mobile.EyeAdaptation 0"), true);
+        PC->ConsoleCommand(TEXT("r.EyeAdaptationQuality 0"), true);
+        PC->ConsoleCommand(TEXT("r.DefaultFeature.AutoExposure.Method 2"), true);
+
+        // 2. DISABLE BLOOM (prevents white background emissive blowout / NaN flashes)
+        PC->ConsoleCommand(TEXT("r.DefaultFeature.Bloom 0"), true);
+        PC->ConsoleCommand(TEXT("r.BloomQuality 0"), true);
+
+        // 3. DISABLE MOBILE HDR TONEMAP SUBPASS (known Adreno/Mali flicker source)
+        PC->ConsoleCommand(TEXT("r.Mobile.TonemapSubpass 0"), true);
+        PC->ConsoleCommand(TEXT("r.Tonemapper.Quality 0"), true);
+        PC->ConsoleCommand(TEXT("r.Tonemapper.Sharpen 0"), true);
+
+        // 4. HARDWARE MSAA 4x + FORWARD SHADING (crisp thin rebar edges, no TSR ghosting)
+        PC->ConsoleCommand(TEXT("r.MobileMSAA 4"), true);
+        PC->ConsoleCommand(TEXT("r.MSAACount 4"), true);
+        PC->ConsoleCommand(TEXT("r.ForwardShading 1"), true);
+        PC->ConsoleCommand(TEXT("r.AntiAliasingMethod 0"), true);
+
+        // 5. LOCK NATIVE RESOLUTION (prevents sub-pixel flicker & dynamic-res pulsing)
+        PC->ConsoleCommand(TEXT("r.ScreenPercentage 100"), true);
+        PC->ConsoleCommand(TEXT("sg.ResolutionQuality 100"), true);
+        PC->ConsoleCommand(TEXT("r.DynamicRes.OperationMode 0"), true);
+
+        // 6. DISABLE LUMEN / SSR / VSM / MOTION BLUR NOISE
+        PC->ConsoleCommand(TEXT("r.DynamicGlobalIlluminationMethod 0"), true);
+        PC->ConsoleCommand(TEXT("r.ReflectionMethod 0"), true);
+        PC->ConsoleCommand(TEXT("r.Lumen.DiffuseIndirect.Allow 0"), true);
+        PC->ConsoleCommand(TEXT("r.Lumen.Reflections.Allow 0"), true);
+        PC->ConsoleCommand(TEXT("r.SSR.Quality 0"), true);
+        PC->ConsoleCommand(TEXT("r.Shadow.Virtual.Enable 0"), true);
+        PC->ConsoleCommand(TEXT("r.MotionBlurQuality 0"), true);
+        PC->ConsoleCommand(TEXT("r.MotionBlur 0"), true);
+
+        // 7. STABILIZE VIGNETTE / FILM GRAIN
+        PC->ConsoleCommand(TEXT("r.Vignette 0"), true);
+        PC->ConsoleCommand(TEXT("r.FilmGrain 0"), true);
     }
 }

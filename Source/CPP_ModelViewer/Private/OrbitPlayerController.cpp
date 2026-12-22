@@ -3,7 +3,7 @@
 #include "OrbitPlayerController.h"
 #include "OrbitCameraPawn.h"
 #include "ModelManager.h"
-#include "Components/StaticMeshComponent.h" 
+#include "Components/StaticMeshComponent.h"
 #include "Kismet/GameplayStatics.h"
 
 void AOrbitPlayerController::BeginPlay()
@@ -34,6 +34,15 @@ void AOrbitPlayerController::BeginPlay()
 
 void AOrbitPlayerController::OnTouchPressed(ETouchIndex::Type FingerIndex, FVector Location)
 {
+    if (AModelManager* MM = Cast<AModelManager>(UGameplayStatics::GetActorOfClass(GetWorld(), AModelManager::StaticClass())))
+    {
+        if (MM->IsSliderDragging())
+        {
+            UIBlockedFingers.Add(FingerIndex);
+            return;
+        }
+    }
+
     FVector2D ScreenPos(Location.X, Location.Y);
 
     if (IsTouchOverUI(FingerIndex, ScreenPos))
@@ -43,7 +52,8 @@ void AOrbitPlayerController::OnTouchPressed(ETouchIndex::Type FingerIndex, FVect
     }
 
     ActiveTouchPositions.Add(FingerIndex, ScreenPos);
-    InitialTouchPositions.Add(FingerIndex, ScreenPos); // Save exact press point
+    InitialTouchPositions.Add(FingerIndex, ScreenPos);
+    TouchStartTimes.Add(FingerIndex, GetWorld()->GetTimeSeconds());
 
     if (!bPinchActive && ActiveTouchPositions.Num() >= 2)
     {
@@ -58,13 +68,17 @@ void AOrbitPlayerController::OnTouchMoved(ETouchIndex::Type FingerIndex, FVector
     if (UIBlockedFingers.Contains(FingerIndex)) return;
     if (!ActiveTouchPositions.Contains(FingerIndex)) return;
 
+    if (AModelManager* MM = Cast<AModelManager>(UGameplayStatics::GetActorOfClass(GetWorld(), AModelManager::StaticClass())))
+    {
+        if (MM->IsSliderDragging()) return;
+    }
+
     FVector2D NewPos(Location.X, Location.Y);
     FVector2D OldPos = ActiveTouchPositions[FingerIndex];
     FVector2D Delta = NewPos - OldPos;
 
     ActiveTouchPositions[FingerIndex] = NewPos;
 
-    // Two-finger pinch/pan
     if (bPinchActive && (FingerIndex == PinchFinger1 || FingerIndex == PinchFinger2))
     {
         if (FingerIndex == PinchFinger1) PinchFinger1Position = NewPos;
@@ -87,7 +101,6 @@ void AOrbitPlayerController::OnTouchMoved(ETouchIndex::Type FingerIndex, FVector
         return;
     }
 
-    // Single-finger: wait until finger moves past TapThreshold before rotating
     if (ActiveTouchPositions.Num() == 1 && !bPinchActive)
     {
         if (InitialTouchPositions.Contains(FingerIndex))
@@ -95,7 +108,7 @@ void AOrbitPlayerController::OnTouchMoved(ETouchIndex::Type FingerIndex, FVector
             FVector2D TotalMove = NewPos - InitialTouchPositions[FingerIndex];
             if (TotalMove.Size() < TapThreshold)
             {
-                return; // Still a tap, do NOT rotate camera yet
+                return;
             }
         }
 
@@ -114,30 +127,48 @@ void AOrbitPlayerController::OnTouchReleased(ETouchIndex::Type FingerIndex, FVec
         FVector2D StartPos = InitialTouchPositions.Contains(FingerIndex) ? InitialTouchPositions[FingerIndex] : ActiveTouchPositions[FingerIndex];
         FVector2D EndPos(Location.X, Location.Y);
 
-        // Pure tap check using TotalMove from press point
-        if (FVector2D::Distance(StartPos, EndPos) < TapThreshold)
+        double TouchDuration = TouchStartTimes.Contains(FingerIndex)
+            ? (GetWorld()->GetTimeSeconds() - TouchStartTimes[FingerIndex])
+            : 0.0;
+
+        bool bValidTap = (FVector2D::Distance(StartPos, EndPos) < TapThreshold) && (TouchDuration < 0.35);
+
+        if (bValidTap)
         {
             AModelManager* MM = Cast<AModelManager>(UGameplayStatics::GetActorOfClass(GetWorld(), AModelManager::StaticClass()));
+            double CurrentTime = GetWorld()->GetTimeSeconds();
 
-            // Only isolate if in Exploded View and NOT already isolated
-            if (MM && MM->GetIsExploded() && !MM->GetIsIsolated())
+            if (MM && (CurrentTime - LastTapTime) <= DoubleTapTimeWindow &&
+                FVector2D::Distance(EndPos, LastTapPosition) <= DoubleTapMaxDistance)
             {
-                FVector WorldLoc, WorldDir;
-                if (DeprojectScreenPositionToWorld(StartPos.X, StartPos.Y, WorldLoc, WorldDir))
-                {
-                    FHitResult HitResult;
-                    FVector End = WorldLoc + (WorldDir * 100000.0f);
-                    FCollisionQueryParams Params;
-                    Params.bTraceComplex = true;
+                MM->ResetView();
+                LastTapTime = -10.0;
+                LastTapPosition = FVector2D::ZeroVector;
+            }
+            else
+            {
+                LastTapTime = CurrentTime;
+                LastTapPosition = EndPos;
 
-                    if (GetWorld()->LineTraceSingleByChannel(HitResult, WorldLoc, End, ECC_Visibility, Params))
+                if (MM && MM->GetIsExploded() && !MM->GetIsIsolated() && !MM->IsSliderDragging() && MM->GetExplodeAmount() > 0.95f)
+                {
+                    FVector WorldLoc, WorldDir;
+                    if (DeprojectScreenPositionToWorld(StartPos.X, StartPos.Y, WorldLoc, WorldDir))
                     {
-                        if (UStaticMeshComponent* HitMesh = Cast<UStaticMeshComponent>(HitResult.GetComponent()))
+                        FHitResult HitResult;
+                        FVector End = WorldLoc + (WorldDir * 100000.0f);
+                        FCollisionQueryParams Params;
+                        Params.bTraceComplex = true;
+
+                        if (GetWorld()->LineTraceSingleByChannel(HitResult, WorldLoc, End, ECC_Visibility, Params))
                         {
-                            int32 PartIndex = MM->GetExplodedMeshes().Find(HitMesh);
-                            if (PartIndex != INDEX_NONE)
+                            if (UStaticMeshComponent* HitMesh = Cast<UStaticMeshComponent>(HitResult.GetComponent()))
                             {
-                                MM->IsolatePart(PartIndex);
+                                int32 PartIndex = MM->GetExplodedMeshes().Find(HitMesh);
+                                if (PartIndex != INDEX_NONE)
+                                {
+                                    MM->IsolatePart(PartIndex);
+                                }
                             }
                         }
                     }
@@ -148,6 +179,7 @@ void AOrbitPlayerController::OnTouchReleased(ETouchIndex::Type FingerIndex, FVec
 
     ActiveTouchPositions.Remove(FingerIndex);
     InitialTouchPositions.Remove(FingerIndex);
+    TouchStartTimes.Remove(FingerIndex);
     UIBlockedFingers.Remove(FingerIndex);
 
     if (bPinchActive && (FingerIndex == PinchFinger1 || FingerIndex == PinchFinger2))

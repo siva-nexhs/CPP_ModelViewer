@@ -20,7 +20,8 @@ protected:
     void OnTouchReleased(ETouchIndex::Type FingerIndex, FVector Location);
 
     TMap<ETouchIndex::Type, FVector2D> ActiveTouchPositions;
-    TMap<ETouchIndex::Type, FVector2D> InitialTouchPositions; // Stores exact press point
+    TMap<ETouchIndex::Type, FVector2D> InitialTouchPositions;
+    TMap<ETouchIndex::Type, double> TouchStartTimes;
 
     bool bPinchActive = false;
     ETouchIndex::Type PinchFinger1 = ETouchIndex::Touch1;
@@ -28,9 +29,17 @@ protected:
     FVector2D PinchFinger1Position = FVector2D::ZeroVector;
     FVector2D PinchFinger2Position = FVector2D::ZeroVector;
     FVector2D PreviousPinchCenter = FVector2D::ZeroVector;
+
+    // Increased deadzone to prevent hand micro-jitter during pinch zoom
     float PinchPreviousDistance = 0.0f;
-    const float PinchDeadzone = 10.0f;
-    const float TapThreshold = 25.0f; // Tap vs Drag threshold in pixels
+    const float PinchDeadzone = 15.0f;
+    const float TapThreshold = 25.0f;
+
+    // Double-Tap Detection for Reset
+    double LastTapTime = -10.0;
+    FVector2D LastTapPosition = FVector2D::ZeroVector;
+    const double DoubleTapTimeWindow = 0.35;
+    const float DoubleTapMaxDistance = 120.0f;
 
     TSet<ETouchIndex::Type> UIBlockedFingers;
 

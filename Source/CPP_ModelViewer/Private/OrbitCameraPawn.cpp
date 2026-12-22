@@ -20,10 +20,10 @@ AOrbitCameraPawn::AOrbitCameraPawn()
     SpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("SpringArm"));
     SpringArm->SetupAttachment(RootComponent);
     SpringArm->TargetArmLength = 500.0f;
-    SpringArm->bEnableCameraLag = true;
-    SpringArm->CameraLagSpeed = 10.0f;
-    SpringArm->bEnableCameraRotationLag = true;
-    SpringArm->CameraRotationLagSpeed = 12.0f;
+
+    // Disabled lag so it doesn't fight our clean manual interpolation in Tick
+    SpringArm->bEnableCameraLag = false;
+    SpringArm->bEnableCameraRotationLag = false;
     SpringArm->bDoCollisionTest = false;
     SpringArm->bUsePawnControlRotation = false;
 
@@ -69,7 +69,15 @@ void AOrbitCameraPawn::Tick(float DeltaTime)
     }
     else
     {
-        SpringArm->TargetArmLength = FMath::FInterpTo(SpringArm->TargetArmLength, TargetZoomLength, DeltaTime, 15.0f);
+        // Single smooth zoom path with snap threshold to prevent sub-pixel oscillation
+        if (FMath::Abs(SpringArm->TargetArmLength - TargetZoomLength) < 0.1f)
+        {
+            SpringArm->TargetArmLength = TargetZoomLength;
+        }
+        else
+        {
+            SpringArm->TargetArmLength = FMath::FInterpTo(SpringArm->TargetArmLength, TargetZoomLength, DeltaTime, 20.0f);
+        }
     }
 }
 
@@ -195,6 +203,7 @@ void AOrbitCameraPawn::FrameBounds(FBoxSphereBounds Bounds, bool bAnimate)
         SetActorLocation(TargetLocation);
         SpringArm->SetRelativeRotation(TargetRotation);
         SpringArm->TargetArmLength = TargetArmLength;
+        TargetZoomLength = TargetArmLength;
     }
 }
 
