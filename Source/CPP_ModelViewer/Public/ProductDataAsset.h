@@ -30,7 +30,6 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Product Info")
     TArray<FString> ModularMeshNames;
 
-    // NEW: Tells the system how far to push each module apart during the exploded view
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Product Info")
     TArray<FVector> ExplodedOffsets;
 };

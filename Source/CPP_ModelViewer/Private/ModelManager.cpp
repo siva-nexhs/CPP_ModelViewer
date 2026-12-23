@@ -1,4 +1,4 @@
-﻿    // Copyright Epic Games, Inc. All Rights Reserved.
+﻿// Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "ModelManager.h"
 #include "ProductDataAsset.h"
@@ -106,7 +106,7 @@ AModelManager::AModelManager()
     ExplodedPostProcess->Settings.VignetteIntensity = 0.0f;
 
     ExplodedPostProcess->Settings.bOverride_AutoExposureMethod = true;
-    ExplodedPostProcess->Settings.AutoExposureMethod = AEM_Manual;
+    ExplodedPostProcess->Settings.AutoExposureMethod = AEM_Histogram;
 
     ExplodedPostProcess->Settings.bOverride_AutoExposureMinBrightness = true;
     ExplodedPostProcess->Settings.AutoExposureMinBrightness = 1.0f;
@@ -132,6 +132,7 @@ void AModelManager::BeginPlay()
     ApplyGhostingFreeRendering();
     UpdateStudioLightingForMode(false);
 
+#if !PLATFORM_ANDROID
     GetWorld()->GetTimerManager().SetTimerForNextTick([this]()
         {
             if (ExplodedSkyLight)
@@ -139,6 +140,7 @@ void AModelManager::BeginPlay()
                 ExplodedSkyLight->RecaptureSky();
             }
         });
+#endif
 
     OpenMainMenu();
 }
@@ -149,6 +151,14 @@ void AModelManager::InitializeBackgroundSphere()
 
     BackgroundSphereComponent->SetRelativeScale3D(FVector(-BackgroundSphereScale, BackgroundSphereScale, BackgroundSphereScale));
     BackgroundSphereComponent->SetVisibility(true);
+
+    if (BackgroundMID)
+    {
+        BackgroundMID->SetVectorParameterValue(TEXT("BackgroundColor"), StudioBackgroundColor);
+        BackgroundMID->SetScalarParameterValue(TEXT("EmissiveStrength"), BackgroundEmissiveStrength);
+        BackgroundSphereComponent->SetMaterial(0, BackgroundMID);
+        return;
+    }
 
     UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, *BackgroundMaterialPath);
     if (!BaseMat)
@@ -294,6 +304,7 @@ void AModelManager::LoadProductAsync(UProductDataAsset* ProductToLoad)
     InitializeBackgroundSphere();
     ApplyGhostingFreeRendering();
     UpdateStudioLightingForMode(false);
+    RefreshPanBoundsForCurrentView();
 
     TArray<FSoftObjectPath> AssetsToLoad;
     AssetsToLoad.Add(CurrentProduct->MainMesh.ToSoftObjectPath());
@@ -362,7 +373,6 @@ void AModelManager::FrameCameraOnLoadedMesh()
     BaseMeshLocation = MainMeshComponent->GetRelativeLocation();
     BaseMeshScale = MainMeshComponent->GetRelativeScale3D();
 
-    SpawnExplodedPartComponents();
     ApplyExplosionToParts(0.0f);
 
     MainMeshComponent->SetVisibility(true);
@@ -370,11 +380,14 @@ void AModelManager::FrameCameraOnLoadedMesh()
     UpdateCenterText(CurrentProduct->ProductName);
 
     UpdateStudioLightingForMode(false);
+    RefreshPanBoundsForCurrentView();
 
+#if !PLATFORM_ANDROID
     if (ExplodedSkyLight)
     {
         ExplodedSkyLight->RecaptureSky();
     }
+#endif
 
     if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
     {
@@ -414,6 +427,8 @@ void AModelManager::UnloadCurrentProduct()
     bIsSliderDragging = false;
     CurrentExplodeAlpha = 0.0f;
     TargetExplodeAlpha = 0.0f;
+
+    RefreshPanBoundsForCurrentView();
 }
 
 void AModelManager::UpdateMeshVisibility()
@@ -446,6 +461,8 @@ void AModelManager::UpdateMeshVisibility()
             UpdateCenterText(GetModuleDisplayName(CurrentModuleIndex));
         }
     }
+
+    RefreshPanBoundsForCurrentView();
 }
 
 void AModelManager::UpdateCenterText(const FString& NewText)
@@ -470,6 +487,8 @@ void AModelManager::ResetView()
             SelectedPart->UpdateComponentToWorld();
             SelectedPart->UpdateBounds();
 
+            RefreshPanBoundsForCurrentView();
+
             if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
             {
                 CameraPawn->FrameModel(SelectedPart, true);
@@ -483,6 +502,8 @@ void AModelManager::ResetView()
         FrameExplodedStack();
         return;
     }
+
+    RefreshPanBoundsForCurrentView();
 
     if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
     {
@@ -572,7 +593,11 @@ void AModelManager::SpawnExplodedPartComponents()
 
     for (int32 i = 0; i < CurrentProduct->ModularMeshes.Num(); i++)
     {
-        UStaticMesh* Mesh = CurrentProduct->ModularMeshes[i].LoadSynchronous();
+        UStaticMesh* Mesh = CurrentProduct->ModularMeshes[i].Get();
+        if (!Mesh)
+        {
+            Mesh = CurrentProduct->ModularMeshes[i].LoadSynchronous();
+        }
         if (!Mesh) continue;
 
         UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(this);
@@ -682,13 +707,17 @@ void AModelManager::EndExplodeSliderDrag()
     {
         FrameExplodedStack();
     }
+    else
+    {
+        RefreshPanBoundsForCurrentView();
+    }
 }
 
 void AModelManager::SetExplodeAmount(float NewAlpha)
 {
     if (!CurrentProduct) return;
 
-    if (ExplodedMeshes.Num() == 0)
+    if (ExplodedMeshes.Num() == 0 && NewAlpha > 0.001f)
     {
         SpawnExplodedPartComponents();
     }
@@ -726,6 +755,7 @@ void AModelManager::SetExplodeAmount(float NewAlpha)
     }
 
     ApplyExplosionToParts(CurrentExplodeAlpha);
+    RefreshPanBoundsForCurrentView();
 
     if (TargetExplodeAlpha >= 0.99f && !bIsIsolated && !bIsSliderDragging)
     {
@@ -752,6 +782,8 @@ void AModelManager::FrameExplodedStack()
     {
         FBoxSphereBounds TotalBounds(TotalBox);
         TotalBounds.SphereRadius *= 1.15f;
+
+        RefreshPanBoundsForCurrentView();
 
         if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
         {
@@ -830,6 +862,7 @@ void AModelManager::ReturnToNormalView()
 
     UpdateCenterText(CurrentProduct->ProductName);
     UpdateStudioLightingForMode(false);
+    RefreshPanBoundsForCurrentView();
 
     if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
     {
@@ -915,6 +948,7 @@ void AModelManager::IsolatePart(int32 Index)
     UpdateCenterText(ModuleName + " (Isolated)");
 
     UpdateStudioLightingForMode(true);
+    RefreshPanBoundsForCurrentView();
 
     if (AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
     {
@@ -932,6 +966,7 @@ void AModelManager::ExitIsolation()
     ApplyExplosionToParts(CurrentExplodeAlpha);
     UpdateCenterText(CurrentProduct->ProductName + " - Exploded View");
     UpdateStudioLightingForMode(true);
+    RefreshPanBoundsForCurrentView();
     FrameExplodedStack();
 }
 
@@ -1001,49 +1036,86 @@ void AModelManager::UpdateStudioLightingForMode(bool bExplodedMode)
     }
 }
 
-// ── GHOSTING-FREE + FLICKER-FREE + OVEREXPOSURE-FREE MOBILE RENDERING ──
 void AModelManager::ApplyGhostingFreeRendering()
 {
+    if (bRenderSettingsApplied) return;
+    bRenderSettingsApplied = true;
+
     if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
     {
-        // 1. DISABLE AUTO EXPOSURE / EYE ADAPTATION (fixes strobing/flashing on Android)
         PC->ConsoleCommand(TEXT("r.DefaultFeature.AutoExposure 0"), true);
         PC->ConsoleCommand(TEXT("r.Mobile.EyeAdaptation 0"), true);
         PC->ConsoleCommand(TEXT("r.EyeAdaptationQuality 0"), true);
-        PC->ConsoleCommand(TEXT("r.DefaultFeature.AutoExposure.Method 2"), true);
 
-        // 2. DISABLE BLOOM (prevents white background emissive blowout / NaN flashes)
         PC->ConsoleCommand(TEXT("r.DefaultFeature.Bloom 0"), true);
+        PC->ConsoleCommand(TEXT("r.DefaultFeature.MotionBlur 0"), true);
         PC->ConsoleCommand(TEXT("r.BloomQuality 0"), true);
+        PC->ConsoleCommand(TEXT("r.MotionBlurQuality 0"), true);
+        PC->ConsoleCommand(TEXT("r.FilmGrain 0"), true);
 
-        // 3. DISABLE MOBILE HDR TONEMAP SUBPASS (known Adreno/Mali flicker source)
-        PC->ConsoleCommand(TEXT("r.Mobile.TonemapSubpass 0"), true);
-        PC->ConsoleCommand(TEXT("r.Tonemapper.Quality 0"), true);
-        PC->ConsoleCommand(TEXT("r.Tonemapper.Sharpen 0"), true);
-
-        // 4. HARDWARE MSAA 4x + FORWARD SHADING (crisp thin rebar edges, no TSR ghosting)
-        PC->ConsoleCommand(TEXT("r.MobileMSAA 4"), true);
-        PC->ConsoleCommand(TEXT("r.MSAACount 4"), true);
-        PC->ConsoleCommand(TEXT("r.ForwardShading 1"), true);
-        PC->ConsoleCommand(TEXT("r.AntiAliasingMethod 0"), true);
-
-        // 5. LOCK NATIVE RESOLUTION (prevents sub-pixel flicker & dynamic-res pulsing)
         PC->ConsoleCommand(TEXT("r.ScreenPercentage 100"), true);
         PC->ConsoleCommand(TEXT("sg.ResolutionQuality 100"), true);
         PC->ConsoleCommand(TEXT("r.DynamicRes.OperationMode 0"), true);
 
-        // 6. DISABLE LUMEN / SSR / VSM / MOTION BLUR NOISE
         PC->ConsoleCommand(TEXT("r.DynamicGlobalIlluminationMethod 0"), true);
         PC->ConsoleCommand(TEXT("r.ReflectionMethod 0"), true);
         PC->ConsoleCommand(TEXT("r.Lumen.DiffuseIndirect.Allow 0"), true);
         PC->ConsoleCommand(TEXT("r.Lumen.Reflections.Allow 0"), true);
         PC->ConsoleCommand(TEXT("r.SSR.Quality 0"), true);
         PC->ConsoleCommand(TEXT("r.Shadow.Virtual.Enable 0"), true);
-        PC->ConsoleCommand(TEXT("r.MotionBlurQuality 0"), true);
-        PC->ConsoleCommand(TEXT("r.MotionBlur 0"), true);
+    }
+}
 
-        // 7. STABILIZE VIGNETTE / FILM GRAIN
-        PC->ConsoleCommand(TEXT("r.Vignette 0"), true);
-        PC->ConsoleCommand(TEXT("r.FilmGrain 0"), true);
+// Updates the camera pawn's pan bounds based on the current view state
+void AModelManager::RefreshPanBoundsForCurrentView()
+{
+    AOrbitCameraPawn* CameraPawn = Cast<AOrbitCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0));
+    if (!CameraPawn) return;
+
+    if (!CurrentProduct)
+    {
+        CameraPawn->ClearPanBounds();
+        return;
+    }
+
+    if (bIsIsolated && ExplodedMeshes.IsValidIndex(CurrentIsolatedIndex))
+    {
+        CameraPawn->SetPanBoundsFromComponent(ExplodedMeshes[CurrentIsolatedIndex], RootSceneComponent);
+        return;
+    }
+
+    if (bIsExploded)
+    {
+        TArray<UStaticMeshComponent*> VisibleParts;
+        for (UStaticMeshComponent* Part : ExplodedMeshes)
+        {
+            if (Part && Part->IsVisible())
+            {
+                VisibleParts.Add(Part);
+            }
+        }
+
+        if (VisibleParts.Num() > 0)
+        {
+            CameraPawn->SetPanBoundsFromComponents(VisibleParts, RootSceneComponent);
+        }
+        else
+        {
+            CameraPawn->ClearPanBounds();
+        }
+        return;
+    }
+
+    if (MainMeshComponent && MainMeshComponent->IsVisible() && MainMeshComponent->GetStaticMesh())
+    {
+        CameraPawn->SetPanBoundsFromComponent(MainMeshComponent, RootSceneComponent);
+    }
+    else if (ModuleMeshComponent && ModuleMeshComponent->IsVisible() && ModuleMeshComponent->GetStaticMesh())
+    {
+        CameraPawn->SetPanBoundsFromComponent(ModuleMeshComponent, RootSceneComponent);
+    }
+    else
+    {
+        CameraPawn->ClearPanBounds();
     }
 }

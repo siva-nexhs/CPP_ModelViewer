@@ -30,12 +30,10 @@ protected:
     FVector2D PinchFinger2Position = FVector2D::ZeroVector;
     FVector2D PreviousPinchCenter = FVector2D::ZeroVector;
 
-    // Increased deadzone to prevent hand micro-jitter during pinch zoom
     float PinchPreviousDistance = 0.0f;
     const float PinchDeadzone = 15.0f;
     const float TapThreshold = 25.0f;
 
-    // Double-Tap Detection for Reset
     double LastTapTime = -10.0;
     FVector2D LastTapPosition = FVector2D::ZeroVector;
     const double DoubleTapTimeWindow = 0.35;

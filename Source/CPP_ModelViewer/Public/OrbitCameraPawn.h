@@ -9,6 +9,7 @@
 class USpringArmComponent;
 class UCameraComponent;
 class UStaticMeshComponent;
+class USceneComponent;
 class UInputMappingContext;
 class UInputAction;
 struct FInputActionValue;
@@ -77,6 +78,14 @@ protected:
     UPROPERTY(EditAnywhere, Category = "Camera Settings|Touch", meta = (ClampMin = "0.1", ClampMax = "10.0"))
     float TouchPanSensitivity = 1.0f;
 
+    // ── PAN BOUNDS ──
+    UPROPERTY(EditAnywhere, Category = "Camera Settings|Pan Bounds")
+    bool bClampPanToBounds = true;
+
+    // 0 = strict mesh bounds, 0.05 = 5% extra margin around edges
+    UPROPERTY(EditAnywhere, Category = "Camera Settings|Pan Bounds", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float PanBoundsPaddingFactor = 0.0f;
+
 public:
     void HandleTouchOrbit(const FVector2D& Delta);
     void HandlePinchZoom(float DeltaDistance);
@@ -91,6 +100,19 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Camera")
     void ApplyZoomMultiplier(float Multiplier);
 
+    // ── PAN CLAMP API ──
+    UFUNCTION(BlueprintCallable, Category = "Camera|Pan")
+    void SetPanBoundsFromComponent(UStaticMeshComponent* MeshComponent, USceneComponent* Anchor = nullptr);
+
+    UFUNCTION(BlueprintCallable, Category = "Camera|Pan")
+    void SetPanBoundsFromComponents(const TArray<UStaticMeshComponent*>& MeshComponents, USceneComponent* Anchor = nullptr);
+
+    UFUNCTION(BlueprintCallable, Category = "Camera|Pan")
+    void ClearPanBounds();
+
+    UFUNCTION(BlueprintCallable, Category = "Camera|Pan")
+    void ClampActorToPanBounds();
+
 private:
     void HandleOrbit(const FInputActionValue& Value);
     void HandleZoom(const FInputActionValue& Value);
@@ -101,4 +123,8 @@ private:
     FRotator TargetRotation;
     float TargetArmLength;
     float TargetZoomLength;
+
+    bool bHasPanBounds = false;
+    FBox PanBoundsLocal = FBox(ForceInit);
+    TWeakObjectPtr<USceneComponent> PanBoundsAnchor;
 };

@@ -10,6 +10,31 @@
 #include "InputActionValue.h"
 #include "Kismet/GameplayStatics.h"
 
+static FBox TransformBoxByTransform(const FBox& InBox, const FTransform& InTransform)
+{
+    if (!InBox.IsValid) return FBox(ForceInit);
+
+    FBox OutBox(ForceInit);
+    const FVector Min = InBox.Min;
+    const FVector Max = InBox.Max;
+    const FVector Corners[8] = {
+        FVector(Min.X, Min.Y, Min.Z),
+        FVector(Min.X, Min.Y, Max.Z),
+        FVector(Min.X, Max.Y, Min.Z),
+        FVector(Min.X, Max.Y, Max.Z),
+        FVector(Max.X, Min.Y, Min.Z),
+        FVector(Max.X, Min.Y, Max.Z),
+        FVector(Max.X, Max.Y, Min.Z),
+        FVector(Max.X, Max.Y, Max.Z)
+    };
+
+    for (const FVector& Corner : Corners)
+    {
+        OutBox += InTransform.TransformPosition(Corner);
+    }
+    return OutBox;
+}
+
 AOrbitCameraPawn::AOrbitCameraPawn()
 {
     PrimaryActorTick.bCanEverTick = true;
@@ -20,8 +45,6 @@ AOrbitCameraPawn::AOrbitCameraPawn()
     SpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("SpringArm"));
     SpringArm->SetupAttachment(RootComponent);
     SpringArm->TargetArmLength = 500.0f;
-
-    // Disabled lag so it doesn't fight our clean manual interpolation in Tick
     SpringArm->bEnableCameraLag = false;
     SpringArm->bEnableCameraRotationLag = false;
     SpringArm->bDoCollisionTest = false;
@@ -69,7 +92,6 @@ void AOrbitCameraPawn::Tick(float DeltaTime)
     }
     else
     {
-        // Single smooth zoom path with snap threshold to prevent sub-pixel oscillation
         if (FMath::Abs(SpringArm->TargetArmLength - TargetZoomLength) < 0.1f)
         {
             SpringArm->TargetArmLength = TargetZoomLength;
@@ -122,10 +144,12 @@ void AOrbitCameraPawn::HandlePan(const FInputActionValue& Value)
     FVector Right = SpringArm->GetRightVector() * -Input.X * PanSpeed;
     FVector Up = SpringArm->GetUpVector() * Input.Y * PanSpeed;
     AddActorWorldOffset(Right + Up);
+    ClampActorToPanBounds();
 }
 
 void AOrbitCameraPawn::HandleTouchOrbit(const FVector2D& Delta)
 {
+    if (!GetWorld() || !GetWorld()->GetGameViewport()) return;
     bIsResetting = false;
 
     FVector2D ViewportSize;
@@ -143,6 +167,7 @@ void AOrbitCameraPawn::HandleTouchOrbit(const FVector2D& Delta)
 
 void AOrbitCameraPawn::HandlePinchZoom(float DeltaDistance)
 {
+    if (!GetWorld() || !GetWorld()->GetGameViewport()) return;
     bIsResetting = false;
 
     FVector2D ViewportSize;
@@ -158,6 +183,7 @@ void AOrbitCameraPawn::HandlePinchZoom(float DeltaDistance)
 
 void AOrbitCameraPawn::HandleTouchPan(const FVector2D& Delta)
 {
+    if (!GetWorld() || !GetWorld()->GetGameViewport()) return;
     bIsResetting = false;
 
     FVector2D ViewportSize;
@@ -171,6 +197,7 @@ void AOrbitCameraPawn::HandleTouchPan(const FVector2D& Delta)
     FVector Up = SpringArm->GetUpVector() * NormalizedDelta.Y * PanSpeed;
 
     AddActorWorldOffset(Right + Up);
+    ClampActorToPanBounds();
 }
 
 void AOrbitCameraPawn::FrameModel(UStaticMeshComponent* TargetMesh, bool bAnimate)
@@ -212,4 +239,134 @@ void AOrbitCameraPawn::ApplyZoomMultiplier(float Multiplier)
     TargetArmLength = FMath::Clamp(TargetArmLength * Multiplier, MinArmLength, MaxArmLength);
     TargetZoomLength = TargetArmLength;
     bIsResetting = true;
+}
+
+// ── PAN BOUNDS API ──
+
+void AOrbitCameraPawn::SetPanBoundsFromComponent(UStaticMeshComponent* MeshComponent, USceneComponent* Anchor)
+{
+    if (!MeshComponent || !MeshComponent->GetStaticMesh())
+    {
+        ClearPanBounds();
+        return;
+    }
+
+    MeshComponent->UpdateComponentToWorld();
+
+    USceneComponent* EffectiveAnchor = Anchor ? Anchor : MeshComponent;
+    if (!EffectiveAnchor)
+    {
+        ClearPanBounds();
+        return;
+    }
+
+    EffectiveAnchor->UpdateComponentToWorld();
+
+    const FTransform MeshWorld = MeshComponent->GetComponentTransform();
+    const FTransform AnchorWorld = EffectiveAnchor->GetComponentTransform();
+    const FTransform RelativeTransform = MeshWorld.GetRelativeTransform(AnchorWorld);
+
+    const FBox MeshLocalBox = MeshComponent->GetStaticMesh()->GetBounds().GetBox();
+    FBox LocalBox = TransformBoxByTransform(MeshLocalBox, RelativeTransform);
+
+    if (!LocalBox.IsValid)
+    {
+        ClearPanBounds();
+        return;
+    }
+
+    if (PanBoundsPaddingFactor > 0.0f)
+    {
+        LocalBox = LocalBox.ExpandBy(LocalBox.GetExtent() * PanBoundsPaddingFactor);
+    }
+
+    PanBoundsLocal = LocalBox;
+    PanBoundsAnchor = EffectiveAnchor;
+    bHasPanBounds = true;
+}
+
+void AOrbitCameraPawn::SetPanBoundsFromComponents(const TArray<UStaticMeshComponent*>& MeshComponents, USceneComponent* Anchor)
+{
+    if (!Anchor)
+    {
+        for (UStaticMeshComponent* Mesh : MeshComponents)
+        {
+            if (Mesh && Mesh->GetStaticMesh())
+            {
+                SetPanBoundsFromComponent(Mesh, nullptr);
+                return;
+            }
+        }
+        ClearPanBounds();
+        return;
+    }
+
+    Anchor->UpdateComponentToWorld();
+    const FTransform AnchorWorld = Anchor->GetComponentTransform();
+
+    FBox CombinedBox(ForceInit);
+    bool bAny = false;
+
+    for (UStaticMeshComponent* Mesh : MeshComponents)
+    {
+        if (!Mesh || !Mesh->GetStaticMesh()) continue;
+
+        Mesh->UpdateComponentToWorld();
+        const FTransform MeshWorld = Mesh->GetComponentTransform();
+        const FTransform RelativeTransform = MeshWorld.GetRelativeTransform(AnchorWorld);
+
+        FBox LocalBox = TransformBoxByTransform(Mesh->GetStaticMesh()->GetBounds().GetBox(), RelativeTransform);
+        if (LocalBox.IsValid)
+        {
+            CombinedBox += LocalBox;
+            bAny = true;
+        }
+    }
+
+    if (!bAny)
+    {
+        ClearPanBounds();
+        return;
+    }
+
+    if (PanBoundsPaddingFactor > 0.0f)
+    {
+        CombinedBox = CombinedBox.ExpandBy(CombinedBox.GetExtent() * PanBoundsPaddingFactor);
+    }
+
+    PanBoundsLocal = CombinedBox;
+    PanBoundsAnchor = Anchor;
+    bHasPanBounds = true;
+}
+
+void AOrbitCameraPawn::ClearPanBounds()
+{
+    bHasPanBounds = false;
+    PanBoundsLocal = FBox(ForceInit);
+    PanBoundsAnchor = nullptr;
+}
+
+void AOrbitCameraPawn::ClampActorToPanBounds()
+{
+    if (!bClampPanToBounds || !bHasPanBounds || !PanBoundsAnchor.IsValid() || !PanBoundsLocal.IsValid)
+    {
+        return;
+    }
+
+    USceneComponent* Anchor = PanBoundsAnchor.Get();
+    if (!Anchor) return;
+
+    const FTransform AnchorTransform = Anchor->GetComponentTransform();
+    FVector LocalPos = AnchorTransform.InverseTransformPosition(GetActorLocation());
+
+    FVector ClampedLocal(
+        FMath::Clamp(LocalPos.X, PanBoundsLocal.Min.X, PanBoundsLocal.Max.X),
+        FMath::Clamp(LocalPos.Y, PanBoundsLocal.Min.Y, PanBoundsLocal.Max.Y),
+        FMath::Clamp(LocalPos.Z, PanBoundsLocal.Min.Z, PanBoundsLocal.Max.Z)
+    );
+
+    if (!ClampedLocal.Equals(LocalPos, KINDA_SMALL_NUMBER))
+    {
+        SetActorLocation(AnchorTransform.TransformPosition(ClampedLocal));
+    }
 }

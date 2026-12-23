@@ -223,6 +223,8 @@ private:
     bool bIsExploded = false;
     bool bIsIsolated = false;
     bool bIsSliderDragging = false;
+    bool bRenderSettingsApplied = false;
+
     float CurrentExplodeAlpha = 0.0f;
     float TargetExplodeAlpha = 0.0f;
 
@@ -250,4 +252,5 @@ private:
     void UpdateStudioLightingForMode(bool bExplodedMode);
     void ApplyGhostingFreeRendering();
     FString GetModuleDisplayName(int32 ModuleIndex) const;
+    void RefreshPanBoundsForCurrentView();
 };
